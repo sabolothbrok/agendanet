@@ -19,7 +19,7 @@ export default function ClientShell({ slug, businessName, customer, children, ma
         current={pathname}
       />
       <main
-        className={`page-main mx-auto w-full max-w-5xl min-w-0 overflow-x-hidden ${mainClassName || ""}`}
+        className={`page-main page-main--client mx-auto w-full min-w-0 overflow-x-hidden ${mainClassName || ""}`}
       >
         {children}
       </main>

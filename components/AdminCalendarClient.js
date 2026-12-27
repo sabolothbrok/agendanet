@@ -10,6 +10,7 @@ import {
   adminCancelAppointment,
   adminRescheduleAppointment,
 } from "@/app/actions/admin";
+import { useCalendarDate } from "@/hooks/useCalendarDate";
 import { useConfirm } from "@/hooks/useConfirm";
 import { useToast } from "@/hooks/useToast";
 import { addMinutes, combineDateAndTime, overlaps } from "@/lib/utils";
@@ -17,6 +18,7 @@ import { addMinutes, combineDateAndTime, overlaps } from "@/lib/utils";
 export default function AdminCalendarClient({ slug, business, date, calendarData }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
+  const { shownDate, changeDate, isLoading } = useCalendarDate(date);
   const { confirm, dialog } = useConfirm();
   const toast = useToast();
   const [data, setData] = useState(calendarData);
@@ -145,7 +147,9 @@ export default function AdminCalendarClient({ slug, business, date, calendarData
         appointments={data.appointments}
         blocks={data.blocks}
         date={date}
-        onDateChange={(d) => router.push(`?date=${d}`)}
+        shownDate={shownDate}
+        isLoading={isLoading}
+        onDateChange={changeDate}
         onToggleBlock={handleToggleBlock}
         onCancelAppointment={handleCancel}
         onOpenPending={setPendingSlot}
