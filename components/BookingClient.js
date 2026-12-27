@@ -1,18 +1,19 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { unstable_rethrow } from "next/navigation";
 import { AnimatePresence, motion } from "motion/react";
-import { useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import DayCalendar from "@/components/DayCalendar";
 import PremiumBadge from "@/components/PremiumBadge";
 import Spinner from "@/components/Spinner";
 import { customerBook } from "@/app/actions/customer";
+import { useCalendarDate } from "@/hooks/useCalendarDate";
 import { useToast } from "@/hooks/useToast";
 import {
   addMinutes,
   combineDateAndTime,
   formatDate,
+  formatDateShort,
   formatTime,
   isSlotBookable,
   isSlotStartInPast,
@@ -28,12 +29,25 @@ export default function BookingClient({
   services,
   customerId,
 }) {
-  const router = useRouter();
+  const { shownDate, changeDate, isLoading } = useCalendarDate(date);
   const [selectedSlot, setSelectedSlot] = useState(null);
   const [selectedServices, setSelectedServices] = useState([]);
   const [error, setError] = useState("");
   const [isPending, startTransition] = useTransition();
   const toast = useToast();
+  const servicesRef = useRef(null);
+  const submitRef = useRef(null);
+  const [submitVisible, setSubmitVisible] = useState(true);
+
+  // La barra fija solo hace falta mientras el botón del formulario no se ve.
+  useEffect(() => {
+    const observer = new IntersectionObserver(
+      ([entry]) => setSubmitVisible(entry.isIntersecting),
+      { rootMargin: "0px 0px -64px 0px" }
+    );
+    observer.observe(submitRef.current);
+    return () => observer.disconnect();
+  }, []);
 
   const duration = (() => {
     if (!business.show_services_list || !selectedServices.length) {
@@ -119,6 +133,14 @@ export default function BookingClient({
     selectedSlot && slotIsValid ? combineDateAndTime(date, selectedSlot.time) : null;
   const previewEnd = previewStart ? addMinutes(previewStart, duration) : null;
   const displayError = validationMessage || error;
+  const showsServices = business.show_services_list && services.length > 0;
+  const needsServices = showsServices && selectedServices.length === 0;
+  const submitDisabled = isPending || isLoading || !slotIsValid;
+  const submitLabel = isPending
+    ? "Enviando..."
+    : business.require_booking_approval
+      ? "Solicitar reserva"
+      : "Confirmar reserva";
 
   return (
     <div className="max-w-full min-w-0 space-y-6">
@@ -129,16 +151,18 @@ export default function BookingClient({
         appointments={calendarData.appointments}
         blocks={calendarData.blocks}
         date={date}
-        onDateChange={(d) => router.push(`?date=${d}`)}
+        shownDate={shownDate}
+        isLoading={isLoading}
+        onDateChange={changeDate}
         onSelectSlot={handleSelectSlot}
         selectedSlot={selectedSlot}
         slotDuration={duration}
         currentCustomerId={customerId}
       />
 
-      <form onSubmit={handleSubmit} className="card space-y-4 p-4 sm:p-6">
-        {business.show_services_list && services.length > 0 && (
-          <div>
+      <form id="booking-form" onSubmit={handleSubmit} className="card space-y-4 p-4 sm:p-6">
+        {showsServices && (
+          <div ref={servicesRef} className="scroll-mt-28">
             <h3 className="text-sm font-medium text-gray-900 dark:text-gray-100">Servicios</h3>
             <div className="mt-2 space-y-2">
               {services.map((s) => (
@@ -182,7 +206,7 @@ export default function BookingClient({
                 {formatTime(previewStart)} – {formatTime(previewEnd)} ({duration} min)
               </p>
               {business.require_booking_approval && (
-                <p className="mt-2 text-amber-800">
+                <p className="mt-2 text-amber-800 dark:text-amber-400">
                   El negocio debe aprobar esta solicitud.
                 </p>
               )}
@@ -193,18 +217,60 @@ export default function BookingClient({
         {displayError && <p className="text-sm text-red-600 dark:text-red-400">{displayError}</p>}
 
         <button
+          ref={submitRef}
           type="submit"
-          disabled={isPending || !slotIsValid}
+          disabled={submitDisabled}
           className="btn btn-primary w-full"
         >
           {isPending && <Spinner />}
-          {isPending
-            ? "Enviando..."
-            : business.require_booking_approval
-              ? "Solicitar reserva"
-              : "Confirmar reserva"}
+          {submitLabel}
         </button>
       </form>
+
+      <AnimatePresence>
+        {previewStart && !submitVisible && (
+          <motion.div
+            className="booking-bar"
+            initial={{ opacity: 0, y: 16 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 16 }}
+            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+          >
+            <div className="booking-bar-inner">
+              <div className="min-w-0 text-sm">
+                <p className="font-medium text-gray-900 dark:text-gray-100">
+                  {formatTime(previewStart)} – {formatTime(previewEnd)}
+                </p>
+                <p className="text-xs text-gray-500 dark:text-gray-400">
+                  {formatDateShort(previewStart)} · {duration} min
+                </p>
+              </div>
+              {needsServices ? (
+                <button
+                  type="button"
+                  disabled={isLoading}
+                  onClick={() =>
+                    servicesRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
+                  }
+                  className="btn btn-primary shrink-0"
+                >
+                  Elegir servicios
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  form="booking-form"
+                  disabled={submitDisabled}
+                  className="btn btn-primary shrink-0"
+                >
+                  {isPending && <Spinner />}
+                  {submitLabel}
+                </button>
+              )}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

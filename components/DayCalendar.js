@@ -2,14 +2,17 @@
 
 import { useMemo, useState } from "react";
 import { motion } from "motion/react";
+import Spinner from "@/components/Spinner";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import {
   addMinutes,
   combineDateAndTime,
   formatTime,
+  formatWeekdayDate,
   fitsWithinBusinessHours,
   generateTimeSlots,
   isSlotStartInPast,
+  nextOpenDateInputStr,
   resolveHours,
   todayDateInputStr,
   tomorrowDateInputStr,
@@ -79,6 +82,7 @@ function SlotCell({
   status,
   isSelected,
   spaceId,
+  spaceName,
   time,
   date,
   duration,
@@ -228,10 +232,17 @@ function SlotCell({
   }
 
   const canDrop = mode === "admin" && !!onReschedule && !!draggingId;
+  const slotLabel = isSelected ? "Seleccionado" : "Disponible";
 
   return (
     <motion.button
       type="button"
+      aria-pressed={onSelectSlot ? Boolean(isSelected) : undefined}
+      aria-label={
+        onSelectSlot
+          ? `${slotLabel}, ${formatTime(combineDateAndTime(date, time))}, ${spaceName}`
+          : undefined
+      }
       onClick={() => {
         if (mode === "admin" && onToggleBlock && !onSelectSlot) {
           onToggleBlock({ spaceId, time, block: true });
@@ -267,8 +278,44 @@ function SlotCell({
       whileTap={{ scale: 0.97, zIndex: 20 }}
       transition={{ duration: 0.12 }}
     >
-      Disponible
+      {slotLabel}
     </motion.button>
+  );
+}
+
+const COMPACT_STATUS = {
+  booked: { note: "Ocupado", className: "slot-unavailable" },
+  blocked: { note: "Ocupado", className: "slot-unavailable" },
+  unavailable: { note: "No alcanza", className: "slot-unavailable" },
+  pending_own: { note: "Pendiente", className: "slot-pending" },
+  own: { note: "Tu reserva", className: "slot-own" },
+};
+
+/** Horario como botón pequeño: el cliente ve el día completo sin tanto scroll. */
+function CompactSlot({ status, isSelected, spaceId, spaceName, time, date, onSelectSlot }) {
+  const label = formatTime(combineDateAndTime(date, time));
+
+  if (status.type !== "available") {
+    const isOwn = status.type === "booked" && status.data.is_mine;
+    const { note, className } = COMPACT_STATUS[isOwn ? "own" : status.type];
+    return (
+      <div className={`slot-compact ${className}`}>
+        <span>{label}</span>
+        <span className="slot-compact-note">{note}</span>
+      </div>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      aria-pressed={Boolean(isSelected)}
+      aria-label={`${label}, ${spaceName}`}
+      onClick={() => onSelectSlot({ spaceId, time })}
+      className={`slot-compact transition ${isSelected ? "slot-selected" : "slot-available"}`}
+    >
+      {label}
+    </button>
   );
 }
 
@@ -279,6 +326,8 @@ export default function DayCalendar({
   appointments,
   blocks,
   date,
+  shownDate = date,
+  isLoading = false,
   onDateChange,
   onSelectSlot,
   onToggleBlock,
@@ -305,6 +354,18 @@ export default function DayCalendar({
   }, [slots, mode, date, hours.isClosed]);
   const isDesktop = useMediaQuery("(min-width: 768px)", false);
   const isToday = date === todayDateInputStr();
+  const nextOpenDate = useMemo(() => nextOpenDateInputStr(business, date), [business, date]);
+  const nextOpenButton = nextOpenDate && (
+    <button
+      type="button"
+      onClick={() => onDateChange(nextOpenDate)}
+      className="btn btn-secondary text-sm"
+    >
+      {nextOpenDate === tomorrowDateInputStr()
+        ? "Ver disponibilidad de mañana"
+        : `Ver ${formatWeekdayDate(nextOpenDate)}`}
+    </button>
+  );
 
   if (!spaces.length) {
     return (
@@ -324,13 +385,26 @@ export default function DayCalendar({
         <input
           id="calendar-date"
           type="date"
-          value={date}
+          value={shownDate}
           min={todayDateInputStr()}
           onChange={(e) => onDateChange(e.target.value)}
           className="input input-date"
         />
+        <span role="status" className="flex items-center gap-2 text-sm text-gray-500 dark:text-gray-400">
+          {isLoading && (
+            <>
+              <Spinner />
+              Cargando horarios…
+            </>
+          )}
+        </span>
       </div>
 
+      <div
+        className={`calendar-body space-y-4 ${isLoading ? "calendar-body--loading" : ""}`}
+        aria-busy={isLoading}
+        inert={isLoading}
+      >
       {hours.isClosed && mode === "admin" ? (
         <div className="card space-y-1 p-4 text-sm text-gray-600 dark:text-gray-400 sm:p-5">
           <p className="font-medium text-gray-900 dark:text-gray-100">Cerrado este día</p>
@@ -347,15 +421,7 @@ export default function DayCalendar({
             <>
               <p className="font-medium text-gray-900 dark:text-gray-100">El negocio no atiende este día</p>
               <p>Te invitamos a elegir otra fecha en el calendario.</p>
-              {isToday && (
-                <button
-                  type="button"
-                  onClick={() => onDateChange(tomorrowDateInputStr())}
-                  className="btn btn-secondary text-sm"
-                >
-                  Ver disponibilidad de mañana
-                </button>
-              )}
+              {nextOpenButton}
             </>
           ) : isToday ? (
             <>
@@ -364,15 +430,9 @@ export default function DayCalendar({
               </p>
               <p>
                 El horario de atención de hoy ya finalizó o no quedan espacios disponibles.
-                Te invitamos a consultar la disponibilidad de mañana u otra fecha.
+                Te invitamos a consultar la disponibilidad de otra fecha.
               </p>
-              <button
-                type="button"
-                onClick={() => onDateChange(tomorrowDateInputStr())}
-                className="btn btn-secondary text-sm"
-              >
-                Ver disponibilidad de mañana
-              </button>
+              {nextOpenButton}
             </>
           ) : (
             <p>
@@ -382,8 +442,47 @@ export default function DayCalendar({
         </div>
       ) : null}
 
-      {/* Mobile: cards por hora (no renderizar tabla ancha en el DOM) */}
-      {!isDesktop && visibleSlots.length > 0 && (
+      {/* Mobile, cliente: horarios compactos agrupados por estación */}
+      {!isDesktop && mode === "customer" && visibleSlots.length > 0 && (
+        <div className="space-y-3">
+          {spaces.map((sp) => (
+            <section key={sp.id} className="card p-3">
+              <h2 className="mb-3 text-sm font-semibold text-gray-800 dark:text-gray-200">{sp.name}</h2>
+              <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+                {visibleSlots.map((time) => (
+                  <CompactSlot
+                    key={time}
+                    status={slotStatus(
+                      sp.id,
+                      time,
+                      date,
+                      appointments,
+                      blocks,
+                      duration,
+                      hours,
+                      mode,
+                      currentCustomerId
+                    )}
+                    isSelected={
+                      selectedSlot &&
+                      String(selectedSlot.spaceId) === String(sp.id) &&
+                      selectedSlot.time === time
+                    }
+                    spaceId={sp.id}
+                    spaceName={sp.name}
+                    time={time}
+                    date={date}
+                    onSelectSlot={onSelectSlot}
+                  />
+                ))}
+              </div>
+            </section>
+          ))}
+        </div>
+      )}
+
+      {/* Mobile, admin: cards por hora (no renderizar tabla ancha en el DOM) */}
+      {!isDesktop && mode === "admin" && visibleSlots.length > 0 && (
       <div className="space-y-3">
         {visibleSlots.map((time) => (
           <div key={time} className="card p-3">
@@ -417,6 +516,7 @@ export default function DayCalendar({
                         status={status}
                         isSelected={isSelected}
                         spaceId={sp.id}
+                        spaceName={sp.name}
                         time={time}
                         date={date}
                         duration={duration}
@@ -485,6 +585,7 @@ export default function DayCalendar({
                         status={status}
                         isSelected={isSelected}
                         spaceId={sp.id}
+                        spaceName={sp.name}
                         time={time}
                         date={date}
                         duration={duration}
@@ -506,6 +607,7 @@ export default function DayCalendar({
         </table>
       </div>
       )}
+      </div>
     </div>
   );
 }
